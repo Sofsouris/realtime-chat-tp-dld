@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="fr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chat Roulette</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+
+  <body>
+    <!-- Conteneur du chat -->
+    <div class="chat-wrapper">
+      <!-- En-tête du chat -->
+      <header class="chat-header">
+        <h2>Chat Roulette</h2>
+
+        <!--Liste des utilisateurs connectés dans un menu déroulant
+"Tir groupé" = mode public -->
+        <select id="recipient" class="recipient-select">
+          <option value="all">🎲 Tir groupé</option>
+        </select>
+      </header>
+
+      <!-- Champ d'affichage des messages -->
+      <div id="messages" class="chat-messages"></div>
+
+      <!-- Champ "... est en train d'écrire…" -->
+      <div id="typing" class="typing-info"></div>
+
+      <!--Champ d'envoi du message -->
+      <div class="chat-input-area">
+        <input type="text" id="messageInput" placeholder="Écrire un message…" />
+        <button id="sendButton">➤</button>
+      </div>
+    </div>
+
+    <script src="/socket.io/socket.io.js"></script>
+
+    <script>
+      // Initialisation du nom d’utilisateur
+      let username = "";
+      while (!username || !username.trim()) {
+        username = prompt("Votre nom :");
+      }
+
+      // Connexion Socket.io
+      const socket = io();
+      socket.emit("user joined", username);
+
+      // Références DOM
+      const input = document.getElementById("messageInput");
+      const sendButton = document.getElementById("sendButton");
+      const messagesDiv = document.getElementById("messages");
+      const typingDiv = document.getElementById("typing");
+      const recipientSelect = document.getElementById("recipient");
+
+      // Palette de couleurs
+      function avatarColor(name) {
+        const palette = [
+          "#4772FA",
+          "#6A5AE0",
+          "#FA4EAB",
+          "#F28C18",
+          "#3CC6A5",
+          "#30A0E0",
+          "#FF7B58",
+          "#7B61FF",
+        ];
+        let sum = 0;
+        for (let c of name) sum += c.charCodeAt(0);
+        return palette[sum % palette.length];
+      }
+
+      // Création d’un avatar rond (initiale + couleur unique)
+      function createAvatar(name) {
+        return {
+          initial: name.charAt(0).toUpperCase(),
+          color: avatarColor(name),
+        };
+      }
+
+      // Affichage d’un message dans la discussion
+      function addMessage(text, type = "", avatar = null) {
+        const msgContainer = document.createElement("div");
+        msgContainer.className = "msg-line " + type;
+
+        // Avatar visible uniquement pour "other" ou "other-private"
+        if (avatar && (type === "other" || type === "other-private")) {
+          const av = document.createElement("div");
+          av.className = "msg-avatar";
+          av.textContent = avatar.initial;
+          av.style.background = avatar.color;
+          msgContainer.appendChild(av);
+        }
+
+        const bubble = document.createElement("div");
+        bubble.className = "msg " + type;
+        bubble.textContent = text;
+        msgContainer.appendChild(bubble);
+
+        messagesDiv.appendChild(msgContainer);
+        messagesDiv.scrollTop = messagesDiv.scrollHeight;
+      }
+
+      // Envoi d’un message (public ou privé)
+      function sendMessage() {
+        const msg = input.value.trim();
+        if (!msg) return;
+
+        const dest = recipientSelect.value;
+
+        // Message privé
+        if (dest !== "all") {
+          const name = recipientSelect.options[
+            recipientSelect.selectedIndex
+          ].textContent.replace("🟢 ", "");
+          addMessage(`Privé à ${name} : ${msg}`, "me-private");
+
+          socket.emit("private message", {
+            to: dest,
+            from: username,
+            message: msg,
+          });
+
+          // Message public
+        } else {
+          addMessage(`${username} : ${msg}`, "me");
+          socket.emit("chat message", { user: username, message: msg });
+        }
+
+        input.value = "";
+      }
+
+      sendButton.addEventListener("click", sendMessage);
+
+      input.addEventListener("keypress", (e) => {
+        if (e.key === "Enter") sendMessage();
+      });
+
+      // Réception des messages
+      socket.on("chat message", (data) => {
+        if (data.user !== username) {
+          addMessage(
+            `${data.user} : ${data.message}`,
+            "other",
+            createAvatar(data.user)
+          );
+        }
+      });
+
+      socket.on("private message", ({ from, message }) => {
+        addMessage(
+          `Privé de ${from} : ${message}`,
+          "other-private",
+          createAvatar(from)
+        );
+      });
+
+      socket.on("server message", (t) => addMessage(t, "server"));
+
+      // Pour l'état : en train d'écrire
+      input.addEventListener("input", () => {
+        socket.emit("typing", username);
+      });
+
+      socket.on("typing", (user) => {
+        if (user !== username) {
+          typingDiv.textContent = `${user} est en train d’écrire…`;
+          setTimeout(() => (typingDiv.textContent = ""), 1200);
+        }
+      });
+
+      // Pour afficher la liste des utilisateurs connectés
+      socket.on("users list", (users) => {
+        recipientSelect.innerHTML = `
+      <option value="all">🎲 Partenaire aléatoire</option>
+    `;
+
+        users.forEach((u) => {
+          if (u.username !== username) {
+            const avatar = createAvatar(u.username);
+            const opt = document.createElement("option");
+
+            opt.value = u.id;
+            opt.textContent = `🟢 ${u.username}`;
+
+            // Avatar dans le menu déroulant
+            opt.style.setProperty("--avatarColor", avatar.color);
+            opt.style.setProperty("--initial", `"${avatar.initial}"`);
+
+            opt.classList.add("user-option");
+
+            recipientSelect.appendChild(opt);
+          }
+        });
+      });
+    </script>
+  </body>
+</html>
